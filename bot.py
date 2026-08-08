@@ -1,14 +1,10 @@
-```python
 import os
 import threading
 import discord
 from discord.ext import commands
 from flask import Flask
 
-# ─────────────────────────────
 # Serveur web pour Render
-# ─────────────────────────────
-
 app = Flask(__name__)
 
 @app.route("/")
@@ -22,10 +18,7 @@ def run_web():
 threading.Thread(target=run_web, daemon=True).start()
 
 
-# ─────────────────────────────
 # Bot Discord
-# ─────────────────────────────
-
 intents = discord.Intents.default()
 intents.message_content = True
 
@@ -43,4 +36,3 @@ async def ping(ctx):
     await ctx.send("🏓 Pong !")
 
 bot.run(os.environ["DISCORD_TOKEN"])
-```
