@@ -1,3 +1,4 @@
+import asyncio
 import os
 import threading
 import discord
@@ -62,4 +63,25 @@ async def on_ready():
 async def ping(ctx):
     await ctx.send("🏓 Pong !")
 
-bot.run(os.environ["DISCORD_TOKEN"])
+async def main():
+    # En cas de blocage temporaire (429 / Cloudflare error 1015), on retente avec un
+    # délai croissant au lieu de planter — un crash ferait redémarrer le conteneur
+    # sur Render, qui retenterait aussitôt une connexion et prolongerait le blocage.
+    delay = 60  # secondes
+    max_delay = 900  # plafond : 15 minutes
+
+    while True:
+        try:
+            async with bot:
+                await bot.start(os.environ["DISCORD_TOKEN"])
+            break  # arrêt normal du bot (rare, ex: bot.close() appelé quelque part)
+        except discord.HTTPException as exc:
+            if exc.status == 429:
+                print(f"⏳ Bloqué temporairement par Discord/Cloudflare, nouvel essai dans {delay}s...")
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, max_delay)
+            else:
+                raise
+
+
+asyncio.run(main())
