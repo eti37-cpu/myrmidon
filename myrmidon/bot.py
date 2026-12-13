@@ -43,19 +43,36 @@ class Myrmidon(commands.Bot):
     async def setup_hook(self) -> None:
         for cog in COGS:
             await self.load_extension(cog)
-        if config.GUILD_ID:
-            guild = discord.Object(id=config.GUILD_ID)
-            self.tree.copy_global_to(guild=guild)
-            synced = await self.tree.sync(guild=guild)
-            # On vide les commandes globales pour éviter les doublons dans ce serveur.
+        self._commands_ready = False
+
+    async def install_commands(self) -> None:
+        """Serveur principal (GUILD_ID) présent : commandes installées sur lui seul, visibles immédiatement.
+        Sinon : commandes globales, valables sur tous les serveurs du bot (jusqu'à 1 h pour apparaître)."""
+        main = self.get_guild(config.GUILD_ID) if config.GUILD_ID else None
+        if main:
+            self.tree.copy_global_to(guild=main)
+            synced = await self.tree.sync(guild=main)
             self.tree.clear_commands(guild=None)
-            await self.tree.sync()
-            log.info("%d commandes synchronisées sur le serveur %s", len(synced), config.GUILD_ID)
+            await self.tree.sync()  # rien en global : pas de doublons dans le serveur principal
+            log.info("%d commandes installées sur %s", len(synced), main.name)
         else:
+            if config.GUILD_ID:
+                log.warning("Le bot n'est pas encore sur le serveur %s : commandes globales en attendant.", config.GUILD_ID)
             synced = await self.tree.sync()
-            log.info("%d commandes globales synchronisées (jusqu'à 1 h pour apparaître)", len(synced))
+            log.info("%d commandes globales installées", len(synced))
+
+    async def on_guild_join(self, guild: discord.Guild) -> None:
+        log.info("Ajouté au serveur %s (%s)", guild.name, guild.id)
+        if guild.id == config.GUILD_ID:
+            await self.install_commands()
 
     async def on_ready(self) -> None:
+        if not self._commands_ready:
+            self._commands_ready = True
+            try:
+                await self.install_commands()
+            except discord.HTTPException:
+                log.exception("Installation des commandes impossible")
         log.info("Connecté en tant que %s (%s) sur %d serveur(s)", self.user, self.user.id if self.user else "?", len(self.guilds))
 
     # ── Salons configurés ────────────────────────────────────

@@ -28,7 +28,8 @@ class Reports(commands.Cog):
     def _guilds(self) -> list[discord.Guild]:
         if config.GUILD_ID:
             g = self.bot.get_guild(config.GUILD_ID)
-            return [g] if g else []
+            if g:
+                return [g]
         return list(self.bot.guilds)
 
     # ── Commande payée ───────────────────────────────────────
