@@ -1,4 +1,5 @@
-discord.py==2.7.1
-flask
-asyncpg
-python-dotenv
+discord.py>=2.4,<3
+aiohttp>=3.9
+matplotlib>=3.8
+tzdata
+python-dotenv>=1.0

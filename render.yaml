@@ -1,0 +1,32 @@
+# Blueprint Render : New → Blueprint → choisir ce dépôt.
+services:
+  - type: web
+    name: myrmidon
+    runtime: python
+    plan: free
+    region: frankfurt
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.7"
+      - key: DISCORD_TOKEN
+        sync: false
+      - key: MYRMIDON_KEY
+        sync: false
+      - key: GUILD_ID
+        sync: false
+      - key: SUPER_USERS
+        value: "439121310958747658"
+      - key: LOG_CHANNEL_ID
+        sync: false
+      - key: SALES_CHANNEL_ID
+        sync: false
+      - key: REPORT_CHANNEL_ID
+        sync: false
+      - key: TZ
+        value: Europe/Paris
+      - key: DATA_DIR
+        value: ./data
