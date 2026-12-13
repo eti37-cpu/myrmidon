@@ -80,7 +80,9 @@ def build_app(bot: "Myrmidon") -> web.Application:
         """Le site vient chercher les actions demandées depuis Discord (il n'a pas besoin d'être joignable)."""
         if not _authorized(request):
             return web.json_response({"ok": False, "error": "clé invalide"}, status=401)
-        return web.json_response({"ok": True, "actions": bot.store.take_actions()})
+        snap = bot.store.snapshot or {}
+        # has_snapshot : après un redémarrage (disque effacé sur Render), le site renvoie aussitôt ses chiffres.
+        return web.json_response({"ok": True, "actions": bot.store.take_actions(), "has_snapshot": bool(snap), "snapshot_at": snap.get("generated_at")})
 
     async def actions_ack(request: web.Request) -> web.Response:
         if not _authorized(request):

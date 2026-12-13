@@ -65,6 +65,8 @@ class Communaute(commands.Cog):
 
     # ── /bd et /catalogue (ouverts à tous) ──────────────────
     async def _bd_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        if not self._catalogue():
+            return [app_commands.Choice(name="Catalogue pas encore reçu du site — réessaie dans quelques minutes", value="__vide__")]
         cur = current.lower().strip()
         return [app_commands.Choice(name=fmt.clip(b["title"], 100), value=str(b["id"])) for b in self._catalogue() if not cur or cur in b["title"].lower()][:25]
 
@@ -72,7 +74,16 @@ class Communaute(commands.Cog):
     @app_commands.describe(titre="La BD", prive="Ne l'afficher que pour moi")
     @app_commands.autocomplete(titre=_bd_autocomplete)
     async def bd(self, interaction: discord.Interaction, titre: str, prive: bool = False) -> None:
-        item = next((b for b in self._catalogue() if str(b["id"]) == titre or b["title"].lower() == titre.lower()), None)
+        if not self._catalogue():
+            await interaction.response.send_message(
+                "📭 Je n'ai pas encore reçu le catalogue du site (il me l'envoie dès qu'il est en ligne). Réessaie dans quelques minutes !",
+                ephemeral=True,
+            )
+            return
+        cur = titre.strip().lower()
+        item = next((b for b in self._catalogue() if str(b["id"]) == titre or b["title"].lower() == cur), None) or next(
+            (b for b in self._catalogue() if cur and cur in b["title"].lower()), None
+        )
         if not item:
             await interaction.response.send_message("Je ne trouve pas cette BD : choisis-la dans la liste proposée.", ephemeral=True)
             return
@@ -93,7 +104,7 @@ class Communaute(commands.Cog):
     async def catalogue(self, interaction: discord.Interaction, prive: bool = False) -> None:
         items = self._catalogue()
         if not items:
-            await interaction.response.send_message("Le catalogue n'est pas encore disponible.", ephemeral=True)
+            await interaction.response.send_message("📭 Je n'ai pas encore reçu le catalogue du site. Réessaie dans quelques minutes !", ephemeral=True)
             return
         by_univers: dict[str, list[dict]] = {}
         for b in items:
