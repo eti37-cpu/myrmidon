@@ -23,6 +23,7 @@ COGS = [
     "myrmidon.cogs.reports",
     "myrmidon.cogs.alertes",
     "myrmidon.cogs.communaute",
+    "myrmidon.cogs.ia",
 ]
 
 

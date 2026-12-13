@@ -50,6 +50,14 @@ AUTOMOD_MENTIONS = _int("AUTOMOD_MENTIONS", 6)
 AUTOMOD_WORDS = [w.strip().lower() for w in (os.getenv("AUTOMOD_WORDS") or "").split(",") if w.strip()]
 WARN_TIMEOUT_AT = _int("WARN_TIMEOUT_AT", 3)
 
+# Discussion en messages privés (Google Gemini, offre gratuite : projet SANS compte de facturation).
+GEMINI_API_KEY = (os.getenv("GEMINI_API_KEY") or "").strip()
+GEMINI_MODELS = [m.strip() for m in (os.getenv("GEMINI_MODELS") or "gemini-3.5-flash-lite,gemini-3.6-flash").split(",") if m.strip()]
+GEMINI_API_URL = (os.getenv("GEMINI_API_URL") or "https://generativelanguage.googleapis.com/v1beta").rstrip("/")
+AI_USER_DAILY = _int("AI_USER_DAILY", 40)  # messages par personne et par jour
+AI_PER_MINUTE = max(1, _int("AI_PER_MINUTE", 6))  # messages par personne et par minute
+AI_DAILY_LIMIT = _int("AI_DAILY_LIMIT", 400)  # tous publics confondus, par jour (sous le quota gratuit de Google)
+
 TZ = ZoneInfo((os.getenv("TZ") or "Europe/Paris").strip() or "Europe/Paris")
 DATA_DIR = Path(os.getenv("DATA_DIR") or "./data")
 PORT = _int("PORT", 8080)

@@ -100,6 +100,20 @@ Le rôle de Myrmidon doit être placé au-dessus du rôle du Cercle.
 
 Les graphiques suivent la charte du CRM (GUIDE-CRM.md §5) : couleurs des séries dans l'ordre fixe, « Autres » en gris, un seul axe, comparaison en pointillés gris, couleurs d'état toujours libellées, valeurs aussi données en clair.
 
+## Discussion en messages privés (« mini-IA »)
+
+Myrmidon répond à qui lui écrit **en message privé**, et uniquement là : il ignore tout message de discussion sur les serveurs.
+Il a une personnalité facétieuse et un peu ironique, mais toujours gentille. Il ne connaît de la maison que le catalogue public : aucun chiffre du CRM.
+
+- **Cerveau : Google Gemini, offre gratuite.** Crée une clé sur https://aistudio.google.com (« Get API key ») dans un projet
+  **sans compte de facturation** : tant qu'aucune facturation n'est reliée, Google ne peut rien facturer, et au-delà du quota gratuit
+  l'API refuse simplement. Colle la clé dans la variable `GEMINI_API_KEY` sur Render.
+- **Confidentialité** : sur l'offre gratuite, Google peut utiliser les échanges pour améliorer ses produits. Le bot le dit à chacun
+  à son premier message. « oublie tout » efface sa mémoire de la conversation, qui est de toute façon oubliée après 3 h de silence.
+- **Garde-fous** : 40 messages par personne et par jour, 6 par minute, 400 au total par jour (`AI_USER_DAILY`, `AI_PER_MINUTE`, `AI_DAILY_LIMIT`).
+  Au-delà, ou si Gemini ne répond pas, une mini-IA à répliques toutes faites prend le relais, sans aucun appel extérieur.
+- Modèles essayés dans l'ordre : `GEMINI_MODELS` (par défaut `gemini-3.5-flash-lite,gemini-3.6-flash`).
+
 ## Bon à savoir
 - **Disque éphémère** sur l'offre gratuite de Render : les avertissements et les réglages faits depuis Discord sont effacés à chaque redéploiement. Les salons et l'automodération réglés par variables d'environnement, eux, restent.
 - **750 h gratuites par mois** sur Render : un seul service allumé en continu tient dans ce quota.
