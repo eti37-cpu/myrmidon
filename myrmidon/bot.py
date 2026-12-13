@@ -21,6 +21,8 @@ COGS = [
     "myrmidon.cogs.logs",
     "myrmidon.cogs.maison",
     "myrmidon.cogs.reports",
+    "myrmidon.cogs.alertes",
+    "myrmidon.cogs.communaute",
 ]
 
 
@@ -77,16 +79,31 @@ class Myrmidon(commands.Bot):
 
     # ── Salons configurés ────────────────────────────────────
     def channel_for(self, guild: discord.Guild | None, key: str) -> discord.TextChannel | None:
-        """key : log | sales | report. Réglage fait depuis Discord, sinon variable d'environnement."""
-        defaults = {"log": config.LOG_CHANNEL_ID, "sales": config.SALES_CHANNEL_ID, "report": config.REPORT_CHANNEL_ID}
+        """key : log | sales | report | alerts | annonces. Réglage fait depuis Discord, sinon variable d'environnement.
+        Sans salon d'alertes, les alertes vont dans le salon du bilan."""
+        defaults = {
+            "log": config.LOG_CHANNEL_ID,
+            "sales": config.SALES_CHANNEL_ID,
+            "report": config.REPORT_CHANNEL_ID,
+            "alerts": config.ALERTS_CHANNEL_ID,
+            "annonces": config.ANNONCES_CHANNEL_ID,
+        }
         channel_id = 0
         if guild:
             channel_id = int(self.store.get(guild.id, f"channel_{key}", 0) or 0)
         channel_id = channel_id or defaults.get(key, 0)
         if not channel_id:
-            return None
+            return self.channel_for(guild, "report") if key == "alerts" else None
         ch = self.get_channel(channel_id)
         return ch if isinstance(ch, discord.TextChannel) else None
+
+    def main_guilds(self) -> list[discord.Guild]:
+        """Le serveur principal (GUILD_ID) s'il est rejoint, sinon tous les serveurs du bot."""
+        if config.GUILD_ID:
+            g = self.get_guild(config.GUILD_ID)
+            if g:
+                return [g]
+        return list(self.guilds)
 
     async def modlog(self, guild: discord.Guild, embed: discord.Embed) -> None:
         ch = self.channel_for(guild, "log")

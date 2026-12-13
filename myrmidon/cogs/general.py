@@ -30,13 +30,19 @@ class General(commands.Cog):
                 "`resume` chiffres clés · `ventes` courbe · `titres` classement · `univers` répartition\n"
                 "`pays` · `heures` quand on achète · `audience` lectures du site · `clients` segments\n"
                 "`commandes` historique · `commande` détail · `livraisons` · `stock` · `tirages` · `taches`\n"
-                "`etat` fraîcheur des chiffres"
+                "`comparer` lancements de titres · `reimpression` date d'épuisement · `etat` fraîcheur des chiffres\n"
+                "Agir : `expedier` · `tache` · `tache-faite` · `note`"
             ),
             inline=False,
         )
         e.add_field(
+            name="📖 Lecteurs",
+            value="`/bd` fiche d'une BD · `/catalogue` · `/cercle lier` relier son compte du site (rôle Cercle) · `/cercle statut`",
+            inline=False,
+        )
+        e.add_field(
             name="⚙️ Réglages",
-            value="`/config salons` `/config voir` `/automod regler` `/automod mot-ajouter`\n`/infos-membre` `/infos-serveur` `/ping`",
+            value="`/config salons` `/config cercle` `/config voir` `/automod regler` `/automod mot-ajouter`\n`/infos-membre` `/infos-serveur` `/ping`",
             inline=False,
         )
         e.set_footer(text="Les chiffres de la maison sont réservés aux administrateurs, aux gestionnaires du serveur et à Nudibranche.")
@@ -90,7 +96,9 @@ class General(commands.Cog):
     @app_commands.describe(
         journal="Journal de modération (sanctions, messages supprimés, arrivées)",
         ventes="Annonce de chaque commande payée sur le site",
-        bilan="Bilan des ventes chaque lundi à 9 h",
+        bilan="Bilans (lundi, 1er du mois) et rappels du matin",
+        alertes="Alertes de l'équipe : stock, précommandes, incidents, retards (par défaut : salon du bilan)",
+        annonces="Annonces publiques : nouvelles BD, articles, ouverture des précommandes",
     )
     @perms.require("manage_guild")
     async def salons(
@@ -99,10 +107,18 @@ class General(commands.Cog):
         journal: discord.TextChannel | None = None,
         ventes: discord.TextChannel | None = None,
         bilan: discord.TextChannel | None = None,
+        alertes: discord.TextChannel | None = None,
+        annonces: discord.TextChannel | None = None,
     ) -> None:
         store = self.bot.store
         changed = []
-        for key, ch, label in (("log", journal, "Journal"), ("sales", ventes, "Ventes"), ("report", bilan, "Bilan")):
+        for key, ch, label in (
+            ("log", journal, "Journal"),
+            ("sales", ventes, "Ventes"),
+            ("report", bilan, "Bilan"),
+            ("alerts", alertes, "Alertes"),
+            ("annonces", annonces, "Annonces"),
+        ):
             if ch:
                 store.set(interaction.guild_id, f"channel_{key}", ch.id)
                 changed.append(f"{label} → {ch.mention}")
@@ -111,7 +127,25 @@ class General(commands.Cog):
             return
         await interaction.response.send_message(
             "✅ " + "\n".join(changed) + "\n\n-# Pour que ce réglage survive aux redéploiements sur Render, "
-            "renseigne aussi LOG_CHANNEL_ID / SALES_CHANNEL_ID / REPORT_CHANNEL_ID dans l'onglet Environment.",
+            "renseigne aussi LOG_CHANNEL_ID / SALES_CHANNEL_ID / REPORT_CHANNEL_ID / ALERTS_CHANNEL_ID / ANNONCES_CHANNEL_ID dans l'onglet Environment.",
+            ephemeral=True,
+        )
+
+    @config_group.command(name="cercle", description="Rôle donné automatiquement aux membres du Cercle qui ont relié leur compte")
+    @app_commands.describe(role="Le rôle « Cercle » (il doit être placé sous le rôle de Myrmidon)")
+    @perms.require("manage_guild")
+    async def cercle(self, interaction: discord.Interaction, role: discord.Role) -> None:
+        me = interaction.guild.me
+        if role >= me.top_role or role.managed or role.is_default():
+            await interaction.response.send_message(
+                f"⛔ Je ne peux pas attribuer {role.mention} : place le rôle **{me.top_role.name}** au-dessus de lui dans Paramètres du serveur → Rôles.",
+                ephemeral=True,
+            )
+            return
+        self.bot.store.set(interaction.guild_id, "cercle_role", role.id)
+        await interaction.response.send_message(
+            f"✅ Les membres du Cercle qui relient leur compte recevront {role.mention}.\n"
+            "-# Pour que ce réglage survive aux redéploiements, renseigne aussi CERCLE_ROLE_ID sur Render.",
             ephemeral=True,
         )
 
@@ -121,9 +155,12 @@ class General(commands.Cog):
         g = interaction.guild
         am = self.bot.get_cog("AutoMod")
         e = discord.Embed(title="Réglages de Myrmidon", color=config.BRAND)
-        for key, label in (("log", "Journal"), ("sales", "Ventes"), ("report", "Bilan hebdo")):
+        for key, label in (("log", "Journal"), ("sales", "Ventes"), ("report", "Bilans"), ("alerts", "Alertes"), ("annonces", "Annonces")):
             ch = self.bot.channel_for(g, key)
             e.add_field(name=label, value=ch.mention if ch else "non défini")
+        role_id = int(self.bot.store.get(g.id, "cercle_role", 0) or 0) or config.CERCLE_ROLE_ID
+        role = g.get_role(role_id) if role_id else None
+        e.add_field(name="Rôle du Cercle", value=role.mention if role else "non défini")
         if am:
             s = am.settings(g.id)
             e.add_field(

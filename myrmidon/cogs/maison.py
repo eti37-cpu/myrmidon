@@ -7,6 +7,7 @@ Les réponses sont privées par défaut ; l'option « public » les affiche dans
 """
 from __future__ import annotations
 
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import discord
@@ -23,6 +24,7 @@ PERIODES = [
     app_commands.Choice(name="12 derniers mois", value="12m"),
     app_commands.Choice(name="Depuis le 1er janvier", value="ytd"),
     app_commands.Choice(name="Depuis le début", value="all"),
+    app_commands.Choice(name="Le mois dernier", value="prevmonth"),
 ]
 PUBLIC = "Afficher la réponse à tout le salon (privée par défaut)"
 STALE_AFTER = 30 * 60
@@ -36,6 +38,22 @@ ORDER_FILTERS = {
 TONE_EMOJI = {"good": "🟢", "warning": "🟠", "info": "🔵", "serious": "🔴", "critical": "🔴", "muted": "⚪"}
 SHIP_EMOJI = {"a_preparer": "📦", "preparee": "🎁", "en_attente": "⏳", "incident": "🚨", "expediee": "🚚"}
 STOCK_LABEL = {"good": "🟢 OK", "warning": "🟠 Bientôt épuisé", "critical": "🔴 Épuisé"}
+
+
+def exhaustion(item: dict) -> date | None:
+    """Date d'épuisement au rythme de vente actuel (None si pas de rythme)."""
+    months = item.get("months_left")
+    if months is None or not item.get("tracked") or not item.get("pace"):
+        return None
+    return datetime.now(config.TZ).date() + timedelta(days=round(float(months) * 30.44))
+
+
+def reprint_deadline(item: dict, margin: int = 14) -> date | None:
+    """Dernier jour pour commander la réimpression : épuisement − délai de l'imprimeur − marge."""
+    end = exhaustion(item)
+    if not end:
+        return None
+    return end - timedelta(days=int(item.get("lead_days") or 30) + margin)
 
 
 def slot_color(slot: int | None, i: int) -> str:
@@ -458,7 +476,7 @@ class Maison(commands.GroupCog, group_name="maison", group_description="Chiffres
         if tracked:
             e.description = "\n".join(
                 f"{STOCK_LABEL.get(i['state'], '⚪')} **{fmt.clip(i['title'], 50)}** — {fmt.num(i['stock'])} ex."
-                + (f" · {fmt.num(i['months_left'], 1)} mois au rythme actuel" if i.get("months_left") is not None else "")
+                + (f" · épuisé vers le {fmt.date(exhaustion(i).isoformat())}" if exhaustion(i) else "")
                 + (f" · {fmt.num(i['to_ship'])} à expédier" if i.get("to_ship") else "")
                 for i in tracked[:20]
             )
@@ -511,7 +529,7 @@ class Maison(commands.GroupCog, group_name="maison", group_description="Chiffres
             e.description = "Aucune tâche ouverte 🎉"
         else:
             e.description = "\n".join(
-                f"{'🔴' if t.get('late') else '🟠' if t.get('today') else '⚪'} {'❗' * max(0, int(t.get('priority') or 1) - 1)}**{fmt.clip(t['title'], 80)}**"
+                f"{'🔴' if t.get('late') else '🟠' if t.get('today') else '⚪'} {'❗ ' if int(t.get('priority') or 1) >= 2 else ''}**{fmt.clip(t['title'], 80)}** `#{t['id']}`"
                 + (f" · {fmt.date(t['due_on'])}" if t.get("due_on") else "")
                 + (f" · {t['assignee_name']}" if t.get("assignee_name") else "")
                 + (f"\n-# {t['object_label']}" if t.get("object_label") else "")
@@ -539,6 +557,210 @@ class Maison(commands.GroupCog, group_name="maison", group_description="Chiffres
                 e.add_field(name="Commandes transmises", value=fmt.num(len(snap.get("orders") or [])))
                 e.add_field(name="Titres au catalogue", value=fmt.num(len(snap.get("catalogue") or [])))
         await interaction.response.send_message(embed=e, ephemeral=True)
+
+
+    # ── Lancements comparés ─────────────────────────────────
+    async def _title_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        snap = self.bot.store.snapshot or {}
+        cur = current.lower().strip()
+        out = []
+        seen = set()
+        for bd in (snap.get("catalogue") or []) + [{"id": int(k), "title": f"Titre {k}"} for k in (snap.get("launch") or {})]:
+            if bd["id"] in seen:
+                continue
+            seen.add(bd["id"])
+            if not cur or cur in bd["title"].lower():
+                out.append(app_commands.Choice(name=fmt.clip(bd["title"], 100), value=str(bd["id"])))
+        return out[:25]
+
+    def _title_name(self, snap: dict, bd_id: str) -> str:
+        for bd in snap.get("catalogue") or []:
+            if str(bd["id"]) == str(bd_id):
+                return bd["title"]
+        for s in snap.get("stock") or []:
+            if str(s["bd_id"]) == str(bd_id):
+                return s["title"]
+        return f"Titre {bd_id}"
+
+    @app_commands.command(name="comparer", description="Compare le démarrage de plusieurs titres (ventes cumulées depuis leur sortie)")
+    @app_commands.describe(titre_a="Premier titre", titre_b="Deuxième titre", titre_c="Troisième titre (facultatif)", semaines="Durée comparée (4 à 156 semaines)", public=PUBLIC)
+    @app_commands.autocomplete(titre_a=_title_autocomplete, titre_b=_title_autocomplete, titre_c=_title_autocomplete)
+    async def comparer(
+        self,
+        interaction: discord.Interaction,
+        titre_a: str,
+        titre_b: str,
+        titre_c: str | None = None,
+        semaines: app_commands.Range[int, 4, 156] = 26,
+        public: bool = False,
+    ) -> None:
+        await interaction.response.defer(ephemeral=not public, thinking=True)
+        if not (snap := await self._snap(interaction)):
+            return
+        launch = snap.get("launch") or {}
+        series, rows, missing = [], [], []
+        for t in [x for x in (titre_a, titre_b, titre_c) if x]:
+            name = self._title_name(snap, t)
+            curve = launch.get(str(t))
+            if not curve:
+                missing.append(name)
+                continue
+            weekly = (curve["weekly"] + [0] * semaines)[:semaines]
+            cum, total = [], 0
+            for v in weekly:
+                total += v
+                cum.append(total)
+            # Une courbe s'arrête à aujourd'hui : pas de faux plat pour un titre récent.
+            age = (datetime.now(config.TZ).date() - date.fromisoformat(curve["first"])).days // 7 + 1
+            cum = [c if i < age else None for i, c in enumerate(cum)]
+            series.append((fmt.clip(name, 40), cum))
+            def pick(w: int, cum=cum):
+                return cum[w - 1] if w <= len(cum) else None
+
+            rows.append(f"**{fmt.clip(name, 50)}** (1re vente le {fmt.date(curve['first'])}) — "
+                        + " · ".join(f"S{w} : {fmt.num(pick(w)) if pick(w) is not None else '—'}" for w in (1, 4, 12, 26, 52) if w <= semaines))
+        e = discord.Embed(title="🚀 Lancements comparés", color=config.BRAND)
+        e.description = "\n".join(rows) or "Aucune vente pour ces titres."
+        if missing:
+            e.add_field(name="Sans vente pour l'instant", value=", ".join(missing), inline=False)
+        chart = None
+        if series:
+            labels = [f"S{i + 1}" for i in range(semaines)]
+            chart = charts.line(labels, [(n, [v if v is not None else float("nan") for v in vals]) for n, vals in series],
+                                f"Exemplaires cumulés depuis la première vente ({semaines} semaines)", "int",
+                                subtitle="S1 = semaine de la première vente du titre (en ligne et hors ligne)")
+        self._footer(e, snap)
+        await self._send(interaction, e, chart, "lancements.png")
+
+    @app_commands.command(name="reimpression", description="Date d'épuisement prévue et date limite pour commander la réimpression")
+    @app_commands.describe(public=PUBLIC)
+    async def reimpression(self, interaction: discord.Interaction, public: bool = False) -> None:
+        await interaction.response.defer(ephemeral=not public, thinking=True)
+        if not (snap := await self._snap(interaction)):
+            return
+        today = datetime.now(config.TZ).date()
+        rows = []
+        for i in snap.get("stock") or []:
+            if not i.get("tracked"):
+                continue
+            end, order = exhaustion(i), reprint_deadline(i)
+            if (i.get("stock") or 0) <= 0:
+                rows.append((date.min, f"🔴 **{i['title']}** — épuisé" + (f" · {fmt.num(i['to_ship'])} ex. à expédier" if i.get("to_ship") else "")))
+            elif not end:
+                rows.append((date.max, f"⚪ **{i['title']}** — {fmt.num(i['stock'])} ex. · pas de vente récente, pas de prévision"))
+            else:
+                emoji = "🔴" if order <= today else "🟠" if order <= today + timedelta(days=30) else "🟢"
+                lead = i.get("lead_days")
+                rows.append((order, f"{emoji} **{i['title']}** — {fmt.num(i['stock'])} ex. · {fmt.num(i['pace'], 1)} ex./mois\n"
+                                    f"-# épuisement vers le {fmt.date(end.isoformat())} · commander avant le **{fmt.date(order.isoformat())}**"
+                                    f" (délai imprimeur {lead or 30} j{'' if lead else ' supposé'} + 14 j de marge)"))
+        rows.sort(key=lambda r: r[0])
+        e = discord.Embed(title="🖨️ Réimpressions à prévoir", color=config.BRAND)
+        e.description = "\n".join(r[1] for r in rows)[:4000] or "Aucun titre suivi en stock : saisis un premier inventaire dans le CRM."
+        self._footer(e, snap, "rythme = moyenne des ventes récentes, comme dans le CRM")
+        await self._send(interaction, e)
+
+    # ── Agir sur le site depuis Discord ─────────────────────
+    async def _queue(self, interaction: discord.Interaction, kind: str, payload: dict, what: str) -> None:
+        self.bot.store.queue_action(kind, payload, interaction.user.display_name, interaction.user.id, interaction.channel_id or 0)
+        await interaction.response.send_message(
+            f"⏳ {what}\n-# Le site l'appliquera à son prochain passage (toutes les 5 minutes tant qu'il tourne) ; je confirmerai ici.",
+            ephemeral=False,
+        )
+
+    async def _paid_order_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        snap = self.bot.store.snapshot or {}
+        cur = current.lower().strip()
+        out = []
+        for o in snap.get("orders") or []:
+            if o["status"] != "paid":
+                continue
+            label = f"{o['number']} — {o['name']} — {o['units']} ex. — {fmt.eur(o['total'])}"
+            if not cur or cur in label.lower():
+                out.append(app_commands.Choice(name=fmt.clip(label, 100), value=str(o["number"])))
+        return out[:25]
+
+    @app_commands.command(name="expedier", description="Marquer les colis d'une commande comme expédiés (avec suivi)")
+    @app_commands.describe(commande="Commande payée à expédier", transporteur="Transporteur", suivi="Numéro de suivi", prevenir="Envoyer l'e-mail d'expédition au client")
+    @app_commands.autocomplete(commande=_paid_order_autocomplete)
+    @app_commands.choices(transporteur=[
+        app_commands.Choice(name="Colissimo", value="colissimo"),
+        app_commands.Choice(name="Lettre suivie", value="lettre_suivie"),
+        app_commands.Choice(name="Mondial Relay", value="mondial_relay"),
+        app_commands.Choice(name="Chronopost", value="chronopost"),
+        app_commands.Choice(name="DHL", value="dhl"),
+        app_commands.Choice(name="UPS", value="ups"),
+        app_commands.Choice(name="GLS", value="gls"),
+        app_commands.Choice(name="DPD", value="dpd"),
+        app_commands.Choice(name="Remise en main propre", value="main_propre"),
+        app_commands.Choice(name="Autre", value="autre"),
+    ])
+    async def expedier(self, interaction: discord.Interaction, commande: str, transporteur: str, suivi: str = "", prevenir: bool = True) -> None:
+        await self._queue(
+            interaction,
+            "ship",
+            {"order": commande, "carrier": transporteur, "tracking": suivi.strip(), "notify": prevenir},
+            f"Expédition de **{commande}** enregistrée ({transporteur.replace('_', ' ')}{' · ' + suivi.strip() if suivi.strip() else ''}{' · client prévenu' if prevenir else ''}).",
+        )
+
+    @app_commands.command(name="tache", description="Créer une tâche dans le CRM")
+    @app_commands.describe(titre="Ce qu'il faut faire", echeance="Ex. demain, vendredi, 15/01, +3, 2027-01-15", priorite="Priorité", pour="Membre de l'équipe (compte relié au site)", details="Précisions")
+    @app_commands.choices(priorite=[
+        app_commands.Choice(name="Basse", value=0),
+        app_commands.Choice(name="Normale", value=1),
+        app_commands.Choice(name="Haute", value=2),
+    ])
+    async def tache(self, interaction: discord.Interaction, titre: app_commands.Range[str, 2, 180], echeance: str | None = None, priorite: int = 1, pour: discord.Member | None = None, details: str | None = None) -> None:
+        due = fmt.parse_day(echeance) if echeance else None
+        if echeance and not due:
+            await interaction.response.send_message("Échéance illisible : essaie `demain`, `vendredi`, `15/01`, `+3` ou `2027-01-15`.", ephemeral=True)
+            return
+        assignee = 0
+        if pour:
+            link = next((l for l in self.bot.store.links() if l["discord_id"] == pour.id), None)
+            if not link:
+                await interaction.response.send_message(f"{pour.display_name} n'a pas relié son compte du site (`/cercle lier`) : je ne peux pas lui attribuer la tâche.", ephemeral=True)
+                return
+            assignee = int(link["uid"])
+        await self._queue(
+            interaction,
+            "task_add",
+            {"title": titre, "due_on": due.isoformat() if due else "", "priority": priorite, "assignee": assignee, "details": details or ""},
+            f"Tâche « {titre} »" + (f" pour le {fmt.date(due.isoformat())}" if due else "") + (f", confiée à {pour.mention}" if pour else "") + ".",
+        )
+
+    async def _task_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
+        snap = self.bot.store.snapshot or {}
+        cur = current.lower().strip()
+        out = []
+        for t in snap.get("tasks") or []:
+            label = f"#{t['id']} {t['title']}" + (f" — {t['due_on']}" if t.get("due_on") else "")
+            if not cur or cur in label.lower():
+                out.append(app_commands.Choice(name=fmt.clip(label, 100), value=str(t["id"])))
+        return out[:25]
+
+    @app_commands.command(name="tache-faite", description="Marquer une tâche du CRM comme terminée")
+    @app_commands.autocomplete(tache=_task_autocomplete)
+    async def tache_faite(self, interaction: discord.Interaction, tache: str) -> None:
+        if not tache.lstrip("#").isdigit():
+            await interaction.response.send_message("Choisis la tâche dans la liste proposée.", ephemeral=True)
+            return
+        await self._queue(interaction, "task_done", {"id": int(tache.lstrip("#"))}, f"Tâche #{tache.lstrip('#')} marquée terminée.")
+
+    @app_commands.command(name="note", description="Ajouter une note au journal d'une commande dans le CRM")
+    @app_commands.autocomplete(commande=_order_autocomplete)
+    async def note(self, interaction: discord.Interaction, commande: str, texte: app_commands.Range[str, 2, 1500]) -> None:
+        await self._queue(interaction, "note", {"order": commande, "text": texte}, f"Note ajoutée à **{commande}**.")
+
+    @commands.Cog.listener()
+    async def on_action_done(self, row: dict, ok: bool, message: str) -> None:
+        ch = self.bot.get_channel(int(row.get("channel_id") or 0))
+        if not ch:
+            return
+        try:
+            await ch.send(f"{'✅' if ok else '❌'} <@{row['user_id']}> — {message}", allowed_mentions=discord.AllowedMentions(users=True))
+        except discord.HTTPException:
+            pass
 
 
 async def setup(bot) -> None:

@@ -42,6 +42,7 @@ def build_app(bot: "Myrmidon") -> web.Application:
             f"Serveurs : {len(bot.guilds)}",
             f"Chiffres du site : {'reçus ' + fmt.ago(bot.store.snapshot_age()) if snap else 'jamais reçus'}",
             f"Clé partagée : {'configurée' if config.MYRMIDON_KEY else 'MANQUANTE (MYRMIDON_KEY)'}",
+            f"Actions en attente pour le site : {bot.store.pending_actions_count()}",
         ]
         return web.Response(text="\n".join(lines))
 
@@ -54,8 +55,11 @@ def build_app(bot: "Myrmidon") -> web.Application:
             return web.json_response({"ok": False, "error": "JSON invalide"}, status=400)
         if not isinstance(data, dict):
             return web.json_response({"ok": False, "error": "format inattendu"}, status=400)
+        previous = bot.store.snapshot
         bot.store.save_snapshot(data)
         log.info("Chiffres reçus du site (%s)", data.get("generated_at"))
+        if bot.is_ready():
+            bot.dispatch("snapshot", previous, data)
         return web.json_response({"ok": True})
 
     async def event(request: web.Request) -> web.Response:
@@ -72,7 +76,31 @@ def build_app(bot: "Myrmidon") -> web.Application:
         bot.dispatch("site_event", data)
         return web.json_response({"ok": True})
 
-    app.router.add_get("/health", health)  # add_get répond aussi aux requêtes HEAD (UptimeRobot)
+    async def actions(request: web.Request) -> web.Response:
+        """Le site vient chercher les actions demandées depuis Discord (il n'a pas besoin d'être joignable)."""
+        if not _authorized(request):
+            return web.json_response({"ok": False, "error": "clé invalide"}, status=401)
+        return web.json_response({"ok": True, "actions": bot.store.take_actions()})
+
+    async def actions_ack(request: web.Request) -> web.Response:
+        if not _authorized(request):
+            return web.json_response({"ok": False, "error": "clé invalide"}, status=401)
+        try:
+            data = await request.json()
+        except ValueError:
+            return web.json_response({"ok": False, "error": "JSON invalide"}, status=400)
+        for r in (data or {}).get("results") or []:
+            try:
+                row = bot.store.finish_action(int(r.get("id")), bool(r.get("ok")), str(r.get("message") or ""))
+            except (TypeError, ValueError):
+                continue
+            if row is not None and bot.is_ready():
+                bot.dispatch("action_done", dict(row), bool(r.get("ok")), str(r.get("message") or ""))
+        return web.json_response({"ok": True})
+
+    app.router.add_get("/health", health)
+    app.router.add_get("/api/actions", actions)
+    app.router.add_post("/api/actions/ack", actions_ack)  # add_get répond aussi aux requêtes HEAD (UptimeRobot)
     app.router.add_get("/", index)
     app.router.add_post("/api/snapshot", snapshot)
     app.router.add_post("/api/event", event)

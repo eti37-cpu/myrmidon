@@ -97,3 +97,46 @@ def human_duration(seconds: int) -> str:
             out.append(f"{seconds // size}{NBSP}{name}")
             seconds %= size
     return " ".join(out[:2]) or "0 s"
+
+
+def parse_day(raw: str | None, today=None):
+    """« 2027-01-15 », « 15/01 », « 15/01/2027 », « demain », « +3 », « +2sem », « lundi » → date (ou None)."""
+    import re
+    from datetime import date, timedelta
+
+    from . import config
+
+    if not raw:
+        return None
+    today = today or datetime.now(config.TZ).date()
+    s = raw.strip().lower()
+    if s in ("aujourd'hui", "aujourdhui", "auj"):
+        return today
+    if s == "demain":
+        return today + timedelta(days=1)
+    m = re.fullmatch(r"\+(\d+)\s*(j|jours?|sem|semaines?)?", s)
+    if m:
+        n = int(m.group(1))
+        return today + timedelta(days=n * 7 if (m.group(2) or "").startswith("sem") else n)
+    days = ["lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche"]
+    if s in days:
+        delta = (days.index(s) - today.weekday()) % 7 or 7
+        return today + timedelta(days=delta)
+    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:
+        try:
+            return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+        except ValueError:
+            return None
+    m = re.fullmatch(r"(\d{1,2})[/.](\d{1,2})(?:[/.](\d{2,4}))?", s)
+    if m:
+        y = int(m.group(3)) if m.group(3) else today.year
+        y = y + 2000 if y < 100 else y
+        try:
+            d = date(y, int(m.group(2)), int(m.group(1)))
+        except ValueError:
+            return None
+        if not m.group(3) and d < today:
+            d = d.replace(year=d.year + 1)
+        return d
+    return None

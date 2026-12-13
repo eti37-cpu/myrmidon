@@ -76,7 +76,27 @@ L'équipe (*Gérer les messages*) n'y est pas soumise.
 `titres` · `univers` · `pays` · `heures` (jour × heure) · `audience` · `clients` (segments) ·
 `commandes` · `commande` (avec saisie semi-automatique) · `livraisons` · `stock` · `tirages` · `taches` · `etat`.
 
-**Annonces automatiques** : chaque commande payée (salon des ventes) ; bilan de la semaine le lundi à 9 h et rappel de ce qui attend les autres jours ouvrés (salon du bilan).
+**Maison d'édition, en plus** :
+- `/maison comparer` : ventes cumulées de 2 ou 3 titres depuis leur première vente (S1, S2…) ;
+- `/maison reimpression` : date d'épuisement au rythme actuel et date limite pour commander (délai constaté de l'imprimeur + 14 j de marge) ;
+- **agir depuis Discord** : `/maison expedier` (colis expédiés + suivi + e-mail au client), `/maison tache`, `/maison tache-faite`, `/maison note`.
+  Le bot garde la demande ; le site la récupère à son passage suivant (≤ 5 min), l'exécute avec les fonctions du CRM et le bot confirme dans le salon.
+- **alertes** (salon des alertes, sinon salon du bilan) : titre bientôt épuisé ou épuisé, palier de précommandes (10, 25, 50, 100…), clôture dans 3 jours / dernier jour,
+  colis en incident, litige ou commande signalée, tâche en retard (la personne est mentionnée si son compte du site est relié).
+
+**Annonces automatiques** : chaque commande payée (salon des ventes) ; bilan de la semaine le lundi à 9 h, bilan du mois le 1er à 9 h (avec deux fichiers CSV),
+rappel de ce qui attend les autres jours ouvrés (salon du bilan).
+
+**Lecteurs (ouvert à tous)** :
+- `/bd` : fiche d'une BD (couverture, résumé, prix, univers, disponibilité, avis des lecteurs, bouton vers le site) ; `/catalogue` : toutes les BD par univers ;
+- **annonces publiques** (salon des annonces) : nouvelle BD publiée, nouvel article, ouverture des précommandes, dernier jour pour précommander ;
+- **rôle du Cercle** : sur le site, *Mon compte → Discord → Relier mon compte* donne un code `KOS-XXXXXX` ; dans Discord, `/cercle lier code:…`.
+  Le rôle choisi avec `/config cercle` est donné tant que l'adhésion est active, et retiré sinon. `/cercle statut`, `/cercle delier`.
+  La liaison est enregistrée sur le site : elle survit aux redéploiements du bot.
+
+Salons et rôle : `/config salons` (journal, ventes, bilan, alertes, annonces) et `/config cercle`. Pour qu'ils survivent aux redéploiements,
+ajoute aussi sur Render (Environment) : `ALERTS_CHANNEL_ID`, `ANNONCES_CHANNEL_ID`, `CERCLE_ROLE_ID` (en plus des autres `*_CHANNEL_ID`).
+Le rôle de Myrmidon doit être placé au-dessus du rôle du Cercle.
 
 Les graphiques suivent la charte du CRM (GUIDE-CRM.md §5) : couleurs des séries dans l'ordre fixe, « Autres » en gris, un seul axe, comparaison en pointillés gris, couleurs d'état toujours libellées, valeurs aussi données en clair.
 

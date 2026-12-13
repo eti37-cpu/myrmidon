@@ -40,6 +40,9 @@ SUPER_USERS = _ids("SUPER_USERS", "439121310958747658") | {439121310958747658}
 LOG_CHANNEL_ID = _int("LOG_CHANNEL_ID")
 SALES_CHANNEL_ID = _int("SALES_CHANNEL_ID")
 REPORT_CHANNEL_ID = _int("REPORT_CHANNEL_ID")
+ALERTS_CHANNEL_ID = _int("ALERTS_CHANNEL_ID")  # alertes de l'équipe (stock, précommandes, incidents, retards)
+ANNONCES_CHANNEL_ID = _int("ANNONCES_CHANNEL_ID")  # annonces publiques (nouvelles BD, articles, précommandes)
+CERCLE_ROLE_ID = _int("CERCLE_ROLE_ID")  # rôle donné aux membres du Cercle qui ont relié leur compte
 
 AUTOMOD_INVITES = _bool("AUTOMOD_INVITES", True)
 AUTOMOD_SPAM = _bool("AUTOMOD_SPAM", True)

@@ -31,6 +31,28 @@ class Store:
                 created_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS warnings_user ON warnings (guild_id, user_id);
+            CREATE TABLE IF NOT EXISTS actions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                kind TEXT NOT NULL,
+                payload TEXT NOT NULL,
+                by_name TEXT NOT NULL DEFAULT '',
+                user_id INTEGER NOT NULL DEFAULT 0,
+                channel_id INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending',
+                result TEXT,
+                created_at INTEGER NOT NULL,
+                sent_at INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS links (
+                discord_id INTEGER PRIMARY KEY,
+                uid INTEGER NOT NULL,
+                confirmed INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS pending_codes (
+                code TEXT PRIMARY KEY,
+                discord_id INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS settings (
                 guild_id INTEGER NOT NULL,
                 key TEXT NOT NULL,
@@ -70,6 +92,65 @@ class Store:
         cur = self.db.execute("DELETE FROM warnings WHERE guild_id = ? AND user_id = ?", (guild_id, user_id))
         self.db.commit()
         return cur.rowcount
+
+    # ── Actions à faire exécuter par le site ────────────────────
+    def queue_action(self, kind: str, payload: dict, by_name: str = "", user_id: int = 0, channel_id: int = 0) -> int:
+        cur = self.db.execute(
+            "INSERT INTO actions (kind, payload, by_name, user_id, channel_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (kind, json.dumps(payload, ensure_ascii=False), by_name, user_id, channel_id, int(time.time())),
+        )
+        self.db.commit()
+        return int(cur.lastrowid)
+
+    def take_actions(self) -> list[dict]:
+        """Actions à envoyer au site : en attente, ou envoyées il y a plus de 10 min sans réponse."""
+        now = int(time.time())
+        rows = list(
+            self.db.execute(
+                "SELECT * FROM actions WHERE status = 'pending' OR (status = 'sent' AND sent_at < ?) ORDER BY id LIMIT 50",
+                (now - 600,),
+            )
+        )
+        if rows:
+            self.db.executemany("UPDATE actions SET status = 'sent', sent_at = ? WHERE id = ?", [(now, r["id"]) for r in rows])
+            self.db.commit()
+        return [{"id": r["id"], "kind": r["kind"], "payload": json.loads(r["payload"]), "by": r["by_name"]} for r in rows]
+
+    def finish_action(self, action_id: int, ok: bool, message: str) -> sqlite3.Row | None:
+        row = self.db.execute("SELECT * FROM actions WHERE id = ?", (action_id,)).fetchone()
+        if not row or row["status"] == "done":
+            return None
+        self.db.execute("UPDATE actions SET status = 'done', result = ? WHERE id = ?", (json.dumps({"ok": ok, "message": message}, ensure_ascii=False), action_id))
+        self.db.commit()
+        return row
+
+    def pending_actions_count(self) -> int:
+        return int(self.db.execute("SELECT COUNT(*) FROM actions WHERE status != 'done'").fetchone()[0])
+
+    # ── Liaison des comptes du site ─────────────────────────────
+    def add_pending_code(self, code: str, discord_id: int) -> None:
+        self.db.execute("INSERT OR REPLACE INTO pending_codes (code, discord_id, created_at) VALUES (?, ?, ?)", (code, discord_id, int(time.time())))
+        self.db.commit()
+
+    def pending_codes(self) -> list[sqlite3.Row]:
+        self.db.execute("DELETE FROM pending_codes WHERE created_at < ?", (int(time.time()) - 3600,))
+        self.db.commit()
+        return list(self.db.execute("SELECT * FROM pending_codes"))
+
+    def drop_pending_code(self, code: str) -> None:
+        self.db.execute("DELETE FROM pending_codes WHERE code = ?", (code,))
+        self.db.commit()
+
+    def set_link(self, discord_id: int, uid: int, confirmed: bool = False) -> None:
+        self.db.execute("INSERT OR REPLACE INTO links (discord_id, uid, confirmed) VALUES (?, ?, ?)", (discord_id, uid, int(confirmed)))
+        self.db.commit()
+
+    def links(self) -> list[sqlite3.Row]:
+        return list(self.db.execute("SELECT * FROM links"))
+
+    def drop_link(self, discord_id: int) -> None:
+        self.db.execute("DELETE FROM links WHERE discord_id = ?", (discord_id,))
+        self.db.commit()
 
     # ── Réglages ──────────────────────────────────────────────
     def get(self, guild_id: int, key: str, default: Any = None) -> Any:

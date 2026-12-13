@@ -5,6 +5,8 @@
 """
 from __future__ import annotations
 
+import csv
+import io
 import logging
 from datetime import datetime, time
 
@@ -72,6 +74,8 @@ class Reports(commands.Cog):
             if not ch:
                 continue
             try:
+                if today.day == 1:
+                    await self._monthly(ch, snap)
                 if today.weekday() == 0:
                     await self._weekly(ch, snap)
                 elif today.weekday() < 5:
@@ -121,6 +125,53 @@ class Reports(commands.Cog):
         chart = charts.line(p["labels"], [("Chiffre d'affaires", p["series"]["revenue"])], "Chiffre d'affaires de la semaine", "eur", compare=compare)
         e.set_image(url="attachment://bilan.png")
         await ch.send(embed=e, file=discord.File(chart, filename="bilan.png"))
+
+
+    async def _monthly(self, ch: discord.TextChannel, snap: dict) -> None:
+        """Bilan du mois écoulé, avec deux fichiers CSV (ouvrables dans Excel / LibreOffice)."""
+        p = (snap.get("periods") or {}).get("prevmonth")
+        if not p:
+            return
+        t, prev = p["totals"], p.get("prev") or {}
+        e = discord.Embed(title=f"🗓️ Bilan du mois — {p['range']}", color=config.BRAND)
+        e.add_field(name="Chiffre d'affaires", value=f"**{fmt.eur(t['revenue'] / 100)}**\n{fmt.delta(t['revenue'], prev.get('revenue'))}" + (f"\n-# dont {fmt.eur(t['revenue_offline'] / 100)} hors ligne" if t.get("revenue_offline") else ""))
+        e.add_field(name="Exemplaires", value=f"**{fmt.num(t['units'])}**\n{fmt.delta(t['units'], prev.get('units'))}")
+        e.add_field(name="Commandes", value=f"**{fmt.num(t['orders'])}**\n{fmt.delta(t['orders'], prev.get('orders'))}")
+        e.add_field(name="Panier moyen", value=fmt.eur(t["aov"] / 100))
+        e.add_field(name="Nouveaux clients", value=f"**{fmt.num(t['new_buyers'])}** · {fmt.num(t['returning'])} fidèle(s) revenu(s)")
+        if t.get("refunds"):
+            e.add_field(name="Remboursements", value=fmt.eur(t["refunds"] / 100))
+        top = (p.get("titles") or [])[:5]
+        if top:
+            e.add_field(name="Titres du mois", value="\n".join(f"{i + 1}. {x['title']} — {fmt.num(x['units'])} ex. · {fmt.eur(x['revenue'])}" for i, x in enumerate(top)), inline=False)
+        e.set_footer(text=f"Comparé au mois précédent · {snap.get('site')} · fichiers CSV joints")
+
+        def to_csv(header: list[str], rows: list[list]) -> discord.File:
+            buf = io.StringIO()
+            w = csv.writer(buf, delimiter=";")
+            w.writerow(header)
+            w.writerows(rows)
+            data = io.BytesIO(("\ufeff" + buf.getvalue()).encode("utf-8"))  # BOM : accents corrects dans Excel
+            return data
+
+        s = p["series"]
+        month = p["from"][:7]
+        days = to_csv(
+            ["Jour", "Chiffre d'affaires (€)", "dont hors ligne (€)", "Commandes", "Exemplaires", "Nouveaux clients"],
+            [[lbl, str(r).replace(".", ","), str(off).replace(".", ","), o, u, n] for lbl, r, off, o, u, n in zip(p["labels_long"], s["revenue"], s["revenue_offline"], s["orders"], s["units"], s["new_buyers"])],
+        )
+        titles = to_csv(
+            ["Titre", "Exemplaires", "En ligne", "Hors ligne", "Chiffre d'affaires (€)", "Univers"],
+            [[x["title"], x["units"], x["online"], x["offline"], str(x["revenue"]).replace(".", ","), x.get("univers") or ""] for x in p.get("titles") or []],
+        )
+        chart = charts.line(p["labels"], [("Chiffre d'affaires", s["revenue"])], f"Chiffre d'affaires — {p['range']}", "eur",
+                            compare=(p.get("prev_label") or "Mois précédent", (p.get("compare") or {}).get("revenue")) if p.get("compare") else None)
+        e.set_image(url="attachment://mois.png")
+        await ch.send(embed=e, files=[
+            discord.File(chart, filename="mois.png"),
+            discord.File(days, filename=f"ventes-par-jour-{month}.csv"),
+            discord.File(titles, filename=f"ventes-par-titre-{month}.csv"),
+        ])
 
 
 async def setup(bot) -> None:
